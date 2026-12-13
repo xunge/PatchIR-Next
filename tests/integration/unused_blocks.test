@@ -1,0 +1,1 @@
+# RUN: %runner unused_blocks

@@ -1,0 +1,12 @@
+diff --patchir
+
+@@ function @select_value @@
+
+@@ block %bb0 @@
+- br i1 %arg0, label %bb1, label %bb2
++ br i1 %arg0, label %bb2, label %bb1
+
+@@ block %bb3 @@
+- %v0 = phi i32 [ 1, %bb1 ], [ 2, %bb2 ]
++ %v0 = phi i32 [ 1, %bb1 ], [ 3, %bb2 ]
+  ret i32 %v0

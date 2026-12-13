@@ -1,0 +1,2 @@
+export TMPDIR="$PWD/build/tmp" PYTHONDONTWRITEBYTECODE=1
+mkdir -p "$TMPDIR"

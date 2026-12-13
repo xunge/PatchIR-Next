@@ -1,0 +1,9 @@
+diff --patchir
+
+@@ function @calculate @@
+
+@@ block %bb0 @@
+- %v0 = add i32 %arg0, 10
++ %v0 = add i32 %arg0, 20
+  %v1 = mul i32 %v0, 2
+  ret i32 %v1

@@ -1,0 +1,1 @@
+# RUN: %runner remove_function

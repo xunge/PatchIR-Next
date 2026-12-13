@@ -1,0 +1,10 @@
+diff --patchir
+
+@@ function @calc @@
+
+@@ block %bb1 @@
+  %v5 = load i32, ptr %v0, align 4
+- %v6 = add nsw i32 %v5, 10
++ %v6 = add nsw i32 %v5, 20
+  store i32 %v6, ptr %v0, align 4
+  br label %bb3
