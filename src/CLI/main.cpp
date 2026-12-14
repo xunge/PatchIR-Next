@@ -40,6 +40,20 @@ int main(int argc, char **argv) {
   cl::opt<unsigned> context(
       "context", cl::init(3), cl::sub(diff),
       cl::desc("Unchanged instructions around edits (default 3)"));
+  cl::opt<bool> detailReorder(
+      "expand-reorders", cl::sub(diff),
+      cl::desc("Show reordered predicates as individual placements"));
+  cl::opt<bool> noSemantic("no-semantic-blocks", cl::sub(diff),
+                           cl::desc("Disable semantic predicate reordering"));
+  cl::opt<bool> provenance(
+      "move-provenance", cl::sub(diff),
+      cl::desc("Show move confidence and def-use evidence"));
+  cl::opt<bool> noEdges("no-cfg", cl::sub(diff),
+                        cl::desc("Disable CFG edge comparison"));
+  cl::opt<bool> noBlocks("no-block-refine", cl::sub(diff),
+                         cl::desc("Disable block revalidation"));
+  cl::opt<bool> noCmp("no-icmp-normalize", cl::sub(diff),
+                      cl::desc("Compare integer operands in printed order"));
   cl::opt<bool> expandMoves("expand-moves", cl::sub(diff),
                             cl::desc("Show moves as removals and insertions"));
   cl::opt<bool> literalGlobals(
@@ -64,6 +78,12 @@ int main(int argc, char **argv) {
       return 1;
     }
   PairedModuleContext c(*a, *b, context);
+  c.ExpandReorders = detailReorder;
+  c.SemanticBlocks = !noSemantic;
+  c.ShowProvenance = provenance;
+  c.EnableCFG = !noEdges;
+  c.RefineBlocks = !noBlocks;
+  c.NormalizeICmp = !noCmp;
   c.KeepPaths = keepPaths;
   c.LiteralGlobals = literalGlobals;
   c.ExpandMoves = expandMoves;

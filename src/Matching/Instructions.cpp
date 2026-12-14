@@ -1,5 +1,6 @@
 #include "Core/Passes.h"
 #include "Matching/Features.h"
+#include "Matching/ICmp.h"
 #include "Matching/Refine.h"
 #include <unordered_map>
 namespace patch {
@@ -8,13 +9,14 @@ struct Item {
   const Instruction *i;
   std::string strict, relaxed, uses;
   Item(const Instruction &ins,
-       const DenseMap<const BasicBlock *, unsigned> &ids)
+       const DenseMap<const BasicBlock *, unsigned> &ids, bool canonical)
       : i(&ins) {
     raw_string_ostream r(relaxed), s(strict);
     r << i->getOpcodeName() << ':' << typeName(i->getType()) << ':'
       << i->getNumOperands();
     s << i->getRawSubclassOptionalData() << ':' << target(ins);
-    if (auto *cmp = dyn_cast<CmpInst>(i))
+    if (auto *cmp = dyn_cast<CmpInst>(i);
+        cmp && !(canonical && isa<ICmpInst>(i)))
       s << ':' << cmp->getPredicate();
     if (auto *g = dyn_cast<GetElementPtrInst>(i))
       s << typeName(g->getSourceElementType());
@@ -66,6 +68,8 @@ struct Item {
       }
       operands.push_back(key);
     }
+    if (canonical && isa<ICmpInst>(i))
+      s << ':' << comparisonKey(*cast<ICmpInst>(i), operands);
     if (isa<PHINode>(i))
       llvm::sort(operands);
     for (auto &k : operands)
@@ -227,10 +231,10 @@ void InstructionMatchPass::analyze() {
     Align z{{}, {}, C.InstructionMapping};
     for (auto &i : *p.first)
       if (!ignored(i))
-        z.a.emplace_back(i, ids);
+        z.a.emplace_back(i, ids, C.NormalizeICmp);
     for (auto &i : *p.second)
       if (!ignored(i))
-        z.b.emplace_back(i, ids);
+        z.b.emplace_back(i, ids, C.NormalizeICmp);
     z.run(0, z.a.size(), 0, z.b.size());
     // Crossing pairs cannot be emitted as monotone context. Preserve
     // unique moved definitions for the benefit of their downstream users.
@@ -252,7 +256,27 @@ void InstructionMatchPass::analyze() {
       if (v.size() == 1 && right[key].size() == 1)
         C.MovedDefinitions[v.front()] = right[key].front();
   }
+  // Finish all dependent match phases here, including for direct API users.
   refineInstructions(C);
+  C.InitialBlocks = C.BasicBlockMapping;
+  C.Reordered.clear();
+  C.Placements.clear();
+  C.Candidates.clear();
+  C.BlockLineage.clear();
+  C.Edges.clear();
+  C.EdgeEdits.clear();
+  C.ValueMapping.clear();
+  C.PhiOrder.clear();
+  if (C.RefineBlocks) {
+    revalidateBlocks(C);
+    finalizeInstructions(C);
+    if (C.SemanticBlocks)
+      matchSemanticBlocks(C);
+  }
+  classifyMoves(C);
+  if (C.EnableCFG)
+    matchEdges(C);
+  C.DiffStatistics.blocks = C.BasicBlockMapping.size();
   C.DiffStatistics.instructions = C.InstructionMapping.size();
 }
 } // namespace patch

@@ -25,7 +25,12 @@ void normalize(const PairedModuleContext &c, View &a, View &b) {
         auto *copy = view.get(&v);
         if (!copy || copy->hasName() || v.getType()->isVoidTy())
           return;
-        if (auto *t = old ? c.ValueMapping.lookup(&v) : nullptr) {
+        // Labels in IR denote control-flow entries. SSA and PHI ranks use
+        // the semantic correspondence, even when a predicate changed slots.
+        const Value *mapped = isa<BasicBlock>(v)
+                                  ? c.controlBlock(cast<BasicBlock>(&v))
+                                  : c.ValueMapping.lookup(&v);
+        if (auto *t = old ? mapped : nullptr) {
           std::string name = prefix.str() + std::to_string(index++);
           copy->setName(name);
           b.get(t)->setName(name);

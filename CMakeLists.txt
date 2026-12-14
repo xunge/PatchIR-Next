@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.20)
-project(PatchIRNext LANGUAGES C CXX)
+project(PatchIRNext VERSION 0.2.0 LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 find_package(LLVM REQUIRED CONFIG)
@@ -7,6 +7,10 @@ message(STATUS "LLVM ${LLVM_PACKAGE_VERSION}")
 
 add_library(patchir_core STATIC
   src/Matching/Graph.cpp
+  src/Matching/CFG.cpp
+  src/Matching/ICmp.cpp
+  src/Matching/BlockRefine.cpp
+  src/Matching/Semantic.cpp
   src/Matching/Instructions.cpp
   src/Matching/Refine.cpp
   src/Matching/Memory.cpp
@@ -31,6 +35,12 @@ if(BUILD_TESTING)
   find_file(LIT_SCRIPT lit.py HINTS "${LLVM_TOOLS_BINARY_DIR}/../build/utils/lit" REQUIRED)
   add_test(NAME patchir-presentation COMMAND ${Python3_EXECUTABLE}
     ${CMAKE_SOURCE_DIR}/tests/unit/presentation.py $<TARGET_FILE:patchir>)
+  add_executable(semantic-test tests/unit/semantic.cpp)
+  target_link_libraries(semantic-test PRIVATE patchir_core)
+  add_test(NAME patchir-semantic COMMAND semantic-test)
+  add_executable(cfg-test tests/unit/cfg.cpp)
+  target_link_libraries(cfg-test PRIVATE patchir_core)
+  add_test(NAME patchir-cfg COMMAND cfg-test)
   add_executable(refinement-test tests/unit/refinement.cpp)
   target_link_libraries(refinement-test PRIVATE patchir_core)
   add_test(NAME patchir-refinement COMMAND refinement-test)

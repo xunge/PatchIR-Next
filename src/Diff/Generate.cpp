@@ -1,6 +1,7 @@
 #include "Core/Passes.h"
 #include "Diff/View.h"
 #include "Matching/Features.h"
+#include "Matching/ICmp.h"
 namespace patch {
 namespace {
 struct Row {
@@ -11,9 +12,13 @@ struct Generator {
   PairedModuleContext &c;
   View a, b;
   DenseSet<const Instruction *> moved;
+  DenseMap<const Function *, SmallVector<const CFGEdge *, 4>> edits;
   Generator(PairedModuleContext &ctx)
       : c(ctx), a(c.BeforeModule), b(c.AfterModule) {
     normalize(c, a, b);
+    for (auto &e : c.Edges)
+      if (e.before.source && e.after.source && e.change() != "Unchanged")
+        edits[e.before.source->getParent()].push_back(&e);
   }
   std::string emit(const Row &r) {
     std::string result;
@@ -41,6 +46,59 @@ struct Generator {
     }
     return result;
   }
+  std::string provenance(const Instruction *i) {
+    auto it = c.Placements.find(i);
+    if (!c.ShowProvenance || it == c.Placements.end())
+      return {};
+    auto &m = it->second;
+    return "! placement " + std::string(placementName(m.kind)) + " %" +
+           a.name(m.source) + " -> %" + b.name(m.destination) +
+           " identity=" + (m.identity ? "%" + b.name(m.identity) : "unknown") +
+           " confidence=" + std::to_string(m.confidence) +
+           " defs=" + std::to_string(m.definitions) +
+           " users=" + std::to_string(m.users) + " | " + a.render(i) + "\n";
+  }
+
+  // Only compact a complete identical predicate body. Keep the terminator
+  // in its evaluation slot and retain any non-identical IR as explicit edits.
+  std::string reorders(const Function *f) {
+    std::string text;
+    for (auto &bb : *f) {
+      if (!c.Reordered.count(&bb))
+        continue;
+      SmallVector<const Instruction *> body;
+      unsigned defs = 0, uses = 0;
+      bool exact = true;
+      for (auto &i : bb)
+        if (!ignored(i) && !i.isTerminator()) {
+          auto *t = c.InstructionMapping.lookup(&i);
+          if (!t || a.render(&i) != b.render(t)) {
+            exact = false;
+            break;
+          }
+          body.push_back(&i);
+          auto &m = c.Placements.find(&i)->second;
+          defs += m.definitions;
+          uses += m.users;
+        }
+      if (!exact || body.empty())
+        continue;
+      if (text.empty())
+        text = "\n@@ block reordering @@\n";
+      text += "~ %" + a.name(&bb) + " -> %" +
+              b.name(c.BasicBlockMapping.lookup(&bb)) + " | " +
+              std::to_string(body.size()) +
+              " instructions, confidence=100, defs=" + std::to_string(defs) +
+              ", users=" + std::to_string(uses) + " | " +
+              a.render(body.back()) + "\n";
+      for (auto *i : body) {
+        moved.insert(i);
+        moved.insert(c.InstructionMapping.lookup(i));
+        text += provenance(i);
+      }
+    }
+    return text;
+  }
   // Positions count non-debug instructions starting at one in each block.
   // A move describes placement, not equivalence of execution conditions.
   // Keep outgoing CFG edges explicit even if their labels compare equal.
@@ -55,11 +113,13 @@ struct Generator {
         if (!ignored(i))
           positions[&i] = ++k;
     }
-    std::string text;
+    std::string text = c.ExpandReorders ? "" : reorders(l);
+    bool started = false;
     raw_string_ostream os(text);
     for (auto &bb : *l) {
       unsigned k = 0;
-      auto *dest = c.BasicBlockMapping.lookup(&bb);
+      auto *dest = c.ExpandReorders ? c.controlBlock(&bb)
+                                    : c.BasicBlockMapping.lookup(&bb);
       for (auto &i : bb) {
         if (ignored(i))
           continue;
@@ -71,8 +131,11 @@ struct Generator {
         auto value = a.render(&i);
         if (value != b.render(t) || value.find('\n') != std::string::npos)
           continue;
-        if (text.empty())
+        if (!started) {
           os << "\n@@ moves @@\n";
+          started = true;
+        }
+        os << provenance(&i);
         os << "> %" << a.name(&bb) << ':' << k << " -> %"
            << b.name(t->getParent()) << ':' << positions.lookup(t) << " | "
            << value << '\n';
@@ -137,7 +200,11 @@ struct Generator {
           if (t)
             while (j < right.size() && right[j] != t)
               insert();
-          rows.push_back({a.render(&i), t ? b.render(right.at(j++)) : ""});
+          Row row{a.render(&i), t ? b.render(right.at(j++)) : ""};
+          if (t && row.changed() && c.NormalizeICmp &&
+              swappedComparison(a, b, &i, t))
+            row.after = row.before;
+          rows.push_back(std::move(row));
         }
     while (j < right.size())
       insert();
@@ -157,11 +224,33 @@ struct Generator {
   std::string function(const Function *l, const Function *r) {
     Row header{l ? a.render(l) : "", r ? b.render(r) : ""};
     std::string s = header.changed() ? emit(header) : "";
+    if (l)
+      for (auto *e : edits.lookup(l)) {
+        auto &x = e->before;
+        auto &y = e->after;
+        auto *term = x.source->getTerminator();
+        // Ordinary +/- rows already contain both labels. Explain changes
+        // invisible after SSA naming, or where the direct and folded paths
+        // differ.
+        if (!e->trampolineChanged &&
+            a.render(term) != b.render(y.source->getTerminator()))
+          continue;
+        auto describe = [](View &v, const EdgeSide &z) {
+          return "%" + v.name(z.source) + "[" + std::to_string(z.index) +
+                 "] -> %" + v.name(z.direct) + " (" +
+                 z.direct->begin()->getOpcodeName() + ", canonical %" +
+                 v.name(z.canonical) + ", depth " + std::to_string(z.depth) +
+                 ")";
+        };
+        s += (e->directChanged || !e->conditionMapped ? "! edge " : "! path ") +
+             e->change() + " " + describe(a, x) + " => " + describe(b, y) +
+             "\n";
+      }
     s += moves(l, r);
     DenseSet<const BasicBlock *> seen;
     if (l)
       for (auto &bb : *l) {
-        auto *t = c.BasicBlockMapping.lookup(&bb);
+        auto *t = c.controlBlock(&bb);
         if (t)
           seen.insert(t);
         s += block(&bb, t);
