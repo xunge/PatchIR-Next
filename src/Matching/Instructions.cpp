@@ -1,5 +1,6 @@
 #include "Core/Passes.h"
 #include "Matching/Features.h"
+#include "Matching/Refine.h"
 #include <unordered_map>
 namespace patch {
 namespace {
@@ -251,6 +252,7 @@ void InstructionMatchPass::analyze() {
       if (v.size() == 1 && right[key].size() == 1)
         C.MovedDefinitions[v.front()] = right[key].front();
   }
+  refineInstructions(C);
   C.DiffStatistics.instructions = C.InstructionMapping.size();
 }
 } // namespace patch

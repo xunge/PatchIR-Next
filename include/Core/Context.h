@@ -5,6 +5,7 @@ namespace patch {
 using namespace llvm;
 template <class T> using Map = DenseMap<const T *, const T *>;
 struct Statistics {
+  size_t moved = 0;
   size_t functions = 0, blocks = 0, instructions = 0, added = 0, removed = 0;
 };
 struct PairedModuleContext {
@@ -17,6 +18,7 @@ struct PairedModuleContext {
   std::string DiffResults;
   Statistics DiffStatistics;
   unsigned Context;
+  bool KeepPaths = false, LiteralGlobals = false, ExpandMoves = false;
   PairedModuleContext(const Module &a, const Module &b, unsigned n)
       : BeforeModule(a), AfterModule(b), Context(n) {}
 };

@@ -45,8 +45,12 @@ void normalize(const PairedModuleContext &c, View &a, View &b) {
       }
     }
   }
+  normalizeGlobals(c, a, b);
   a.prepare(c);
   b.prepare(c);
+  for (auto *v : {&a, &b})
+    for (auto &key : v->suppressed)
+      v->records.erase(key);
 }
 // Expand each node only once per record. Local traversal indices preserve
 // sharing and cycles without exposing module slots or recursing on deep DAGs.
@@ -156,6 +160,7 @@ void View::prepare(const PairedModuleContext &c) {
       records[StringRef(t).split(" = ").first.str()] = expand(t);
     }
 }
+
 std::string View::render(const Value *v) {
   std::string t;
   raw_string_ostream out(t);

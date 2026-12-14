@@ -10,6 +10,7 @@ struct Row {
 struct Generator {
   PairedModuleContext &c;
   View a, b;
+  DenseSet<const Instruction *> moved;
   Generator(PairedModuleContext &ctx)
       : c(ctx), a(c.BeforeModule), b(c.AfterModule) {
     normalize(c, a, b);
@@ -40,19 +41,99 @@ struct Generator {
     }
     return result;
   }
+  // Positions count non-debug instructions starting at one in each block.
+  // A move describes placement, not equivalence of execution conditions.
+  // Keep outgoing CFG edges explicit even if their labels compare equal.
+  std::string moves(const Function *l, const Function *r) {
+    moved.clear();
+    if (!l || !r || c.ExpandMoves)
+      return {};
+    DenseMap<const Instruction *, unsigned> positions;
+    for (auto &bb : *r) {
+      unsigned k = 0;
+      for (auto &i : bb)
+        if (!ignored(i))
+          positions[&i] = ++k;
+    }
+    std::string text;
+    raw_string_ostream os(text);
+    for (auto &bb : *l) {
+      unsigned k = 0;
+      auto *dest = c.BasicBlockMapping.lookup(&bb);
+      for (auto &i : bb) {
+        if (ignored(i))
+          continue;
+        ++k;
+        auto *t = c.InstructionMapping.lookup(&i);
+        if (!t || t->getParent() == dest || !positions.count(t) ||
+            (i.isTerminator() && i.getNumSuccessors()))
+          continue;
+        auto value = a.render(&i);
+        if (value != b.render(t) || value.find('\n') != std::string::npos)
+          continue;
+        if (text.empty())
+          os << "\n@@ moves @@\n";
+        os << "> %" << a.name(&bb) << ':' << k << " -> %"
+           << b.name(t->getParent()) << ':' << positions.lookup(t) << " | "
+           << value << '\n';
+        moved.insert(&i);
+        moved.insert(t);
+        ++c.DiffStatistics.moved;
+      }
+    }
+    return text;
+  }
+
+  // Remaining crossing pairs use the original monotone hunk layout.
+  DenseSet<const Instruction *>
+  inlinePairs(const BasicBlock *l,
+              const std::vector<const Instruction *> &right) const {
+    DenseSet<const Instruction *> result;
+    if (!l || right.empty())
+      return result;
+    DenseMap<const Instruction *, size_t> position;
+    for (size_t j = 0; j < right.size(); ++j)
+      position[right[j]] = j;
+    std::vector<size_t> tails;
+    std::vector<const Instruction *> ends;
+    Map<Instruction> prev;
+    for (auto &i : *l) {
+      auto it = position.find(c.InstructionMapping.lookup(&i));
+      if (it == position.end())
+        continue;
+      size_t j = it->second;
+      size_t k =
+          std::lower_bound(tails.begin(), tails.end(), j) - tails.begin();
+      if (k)
+        prev[&i] = ends[k - 1];
+      if (k == tails.size()) {
+        tails.push_back(j);
+        ends.push_back(&i);
+      } else {
+        tails[k] = j;
+        ends[k] = &i;
+      }
+    }
+    if (!ends.empty())
+      for (auto *i = ends.back(); i; i = prev.lookup(i))
+        result.insert(i);
+    return result;
+  }
   std::string block(const BasicBlock *l, const BasicBlock *r) {
     std::vector<const Instruction *> right;
     if (r)
       for (auto &i : *r)
-        if (!ignored(i))
+        if (!ignored(i) && !moved.count(&i))
           right.push_back(&i);
+    auto inPlace = inlinePairs(l, right);
     std::vector<Row> rows;
     size_t j = 0;
     auto insert = [&]() { rows.push_back({"", b.render(right.at(j++))}); };
     if (l)
       for (auto &i : *l)
-        if (!ignored(i)) {
-          auto *t = c.InstructionMapping.lookup(&i);
+        if (!ignored(i) && !moved.count(&i)) {
+          auto *t =
+              inPlace.count(&i) ? c.InstructionMapping.lookup(&i) : nullptr;
           if (t)
             while (j < right.size() && right[j] != t)
               insert();
@@ -76,6 +157,7 @@ struct Generator {
   std::string function(const Function *l, const Function *r) {
     Row header{l ? a.render(l) : "", r ? b.render(r) : ""};
     std::string s = header.changed() ? emit(header) : "";
+    s += moves(l, r);
     DenseSet<const BasicBlock *> seen;
     if (l)
       for (auto &bb : *l) {

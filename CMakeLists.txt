@@ -8,8 +8,12 @@ message(STATUS "LLVM ${LLVM_PACKAGE_VERSION}")
 add_library(patchir_core STATIC
   src/Matching/Graph.cpp
   src/Matching/Instructions.cpp
+  src/Matching/Refine.cpp
+  src/Matching/Memory.cpp
+  src/Matching/Flow.cpp
   src/Analysis/SSA.cpp
   src/Analysis/PHI.cpp
+  src/Diff/Globals.cpp
   src/Diff/View.cpp
   src/Diff/Generate.cpp)
 target_include_directories(patchir_core PUBLIC include)
@@ -25,6 +29,11 @@ include(CTest)
 if(BUILD_TESTING)
   find_package(Python3 REQUIRED COMPONENTS Interpreter)
   find_file(LIT_SCRIPT lit.py HINTS "${LLVM_TOOLS_BINARY_DIR}/../build/utils/lit" REQUIRED)
+  add_test(NAME patchir-presentation COMMAND ${Python3_EXECUTABLE}
+    ${CMAKE_SOURCE_DIR}/tests/unit/presentation.py $<TARGET_FILE:patchir>)
+  add_executable(refinement-test tests/unit/refinement.cpp)
+  target_link_libraries(refinement-test PRIVATE patchir_core)
+  add_test(NAME patchir-refinement COMMAND refinement-test)
   add_executable(paired-test tests/unit/paired.cpp)
   target_link_libraries(paired-test PRIVATE patchir_core)
   add_test(NAME patchir-lit COMMAND ${Python3_EXECUTABLE} ${LIT_SCRIPT}

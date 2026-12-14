@@ -40,6 +40,13 @@ int main(int argc, char **argv) {
   cl::opt<unsigned> context(
       "context", cl::init(3), cl::sub(diff),
       cl::desc("Unchanged instructions around edits (default 3)"));
+  cl::opt<bool> expandMoves("expand-moves", cl::sub(diff),
+                            cl::desc("Show moves as removals and insertions"));
+  cl::opt<bool> literalGlobals(
+      "literal-globals", cl::sub(diff),
+      cl::desc("Keep original private constant names"));
+  cl::opt<bool> keepPaths("keep-paths", cl::sub(diff),
+                          cl::desc("Retain source directory changes"));
   cl::opt<bool> stats("statistics", cl::sub(diff),
                       cl::desc("Print matching and patch statistics"));
   cl::ParseCommandLineOptions(argc, argv, "PatchIR-Next\n");
@@ -57,6 +64,9 @@ int main(int argc, char **argv) {
       return 1;
     }
   PairedModuleContext c(*a, *b, context);
+  c.KeepPaths = keepPaths;
+  c.LiteralGlobals = literalGlobals;
+  c.ExpandMoves = expandMoves;
   ModuleAnalysisManager am;
   PassBuilder pb;
   pb.registerModuleAnalyses(am);
@@ -87,6 +97,6 @@ int main(int argc, char **argv) {
            << " instructions=" << s.instructions
            << " values=" << c.ValueMapping.size()
            << " phis=" << c.PhiOrder.size() << " added=" << s.added
-           << " removed=" << s.removed << "\n";
+           << " removed=" << s.removed << " moved=" << s.moved << "\n";
   }
 }
